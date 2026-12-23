@@ -16,6 +16,9 @@ INPUT_LINE_ID = "GPIO23"
 # folder for video/data files
 DATA_FOLDER = "/home/cclab/work/data"
 
+# seconds between writes of sync data to disk while recording
+SYNC_WRITE_INTERVAL = 5.0
+
 # overlay text
 OV_TEXT_COLOR = (0, 255, 0)
 OV_TEXT_ORIGIN = (0, 30)

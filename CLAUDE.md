@@ -25,7 +25,8 @@ python vidextract.py --file <path>.mjpeg   # prints .npy shape and video frame c
 
 `app.py` owns a single module-level `Picamera2` instance, `gpio` object and `CameraStatus`, shared by all request threads. The camera runs continuously in a video configuration with `main` and `lores` streams, and has two independent consumers:
 
-- **Recording**: `/start` sets `camera.pre_callback = cb_frame` and attaches an `MJPEGEncoder` to `main`. `cb_frame` runs for each frame: it stores the GPIO input at `data[recording_frame_count]`, then increments the count. `/stop` removes the callback, stops the encoder and saves the array. It uses `start_encoder`/`stop_encoder` deliberately, because `stop_recording()` would stop the camera and with it the live preview.
+- **Recording**: `/start` sets `camera.pre_callback = cb_frame` and attaches an `MJPEGEncoder` to `main`. For each frame, picamera2 calls `cb_frame` and then the encoder in one pass under `camera.lock`. `cb_frame` samples the GPIO input only if the encoder is in `camera.encoders`, so sampling starts on the first encoded frame. `/stop` removes the callback and the encoder together under `camera.lock`, so both end on the same frame, then stops the encoder and closes the writer. Don't replace this with `stop_encoder()`, which can leave extra samples, or `stop_recording()`, which would also stop the camera and the live preview.
+- **Sync data**: `SyncDataWriter` (`sync_data_writer.py`) holds samples in memory, and a background thread adds them to the `.npy` every `config.SYNC_WRITE_INTERVAL` seconds, updating the length in the header in place. The file can be read with `np.load` during recording or after a crash. `append` never touches the disk, so it doesn't delay the camera callback. This module has no hardware imports.
 - **Live preview**: `/video_feed` streams multipart JPEG through `Camera` (`camera_pi2.py`), a `BaseCamera` (`base_camera.py`) subclass. One background thread captures JPEGs and wakes every client through `CameraEvent`; it exits after 10 seconds with no clients and restarts on the next request. State is on the class, not the instance.
 
 `/status` is a server-sent events stream of `camera_status.status()`, which `templates/index.html` inserts as HTML.
@@ -34,7 +35,6 @@ python vidextract.py --file <path>.mjpeg   # prints .npy shape and video frame c
 
 ## Gotchas
 
-- The sync data buffer is fixed at 21600 entries. The code comment says 2 hours at 30fps, but that is 12 minutes; past it, `cb_frame` indexes out of bounds.
 - The frame number/time overlay is drawn on `lores` only. The recording uses `main`, and the preview's `capture_file` call doesn't select a stream (picamera2 defaults to `main`), so neither shows it.
 - `config.CAMERA_BITRATE` is unused; the encoder bitrate is hardcoded in `/start`.
 - `/files` renders `list.html`, which doesn't exist. The index page lists the downloads instead.

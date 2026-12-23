@@ -2,6 +2,7 @@
 import os
 import time
 import glob
+import threading
 from flask import Flask, render_template, Response, request, jsonify, send_from_directory
 import flask_cors
 
@@ -17,14 +18,14 @@ from libcamera import Transform
 # opencv
 import cv2
 
-# numpy
-import numpy as np
-
 # local camera wrapper
 from camera_pi2 import Camera
 
 # local gpio wrapper
 from RPiVidSyncGPIO import RPiVidSyncGPIO   
+
+# writes sync data to disk during recording
+from sync_data_writer import SyncDataWriter
 
 # camera status class
 # Source - https://stackoverflow.com/a/47955313
@@ -41,11 +42,8 @@ class CameraStatus:
     recording_frame_count: int = 0
     recording_filename: str = ''
     data_filename: str = ''
-    data: np.ndarray = None
-
-    def __post_init__(self):
-        if self.data is None:
-            self.data = np.full((21600), -1, dtype=np.int8)		# 2 hours at 30fps
+    writer: SyncDataWriter = None
+    encoder: MJPEGEncoder = None
 
     def status(self) -> str:
         if self.is_recording:
@@ -69,6 +67,7 @@ camera.configure("video")
 
 camera.start()
 camera_status = CameraStatus()
+recording_lock = threading.Lock()      # held while starting or stopping a recording
 
 
 
@@ -87,24 +86,40 @@ def index():
 
 def cb_frame(request):
     
+    # Picamera2 calls this and then the encoder for each frame, in one pass under camera.lock.
+    # Only sample frames that the encoder will get, so that sample N belongs to video frame N.
+    is_encoding = camera_status.encoder in camera.encoders
+
     # check status of input bit, save it
-    camera_status.data[camera_status.recording_frame_count] = gpio.get_input()
+    if is_encoding:
+        camera_status.writer.append(gpio.get_input())
 
     # txt on preview
     txt = "{:05d} : {:s}".format(camera_status.recording_frame_count, time.strftime("%Y-%m-%d %X"))
     with MappedArray(request, "lores") as m:
         cv2.putText(m.array, txt, config.OV_TEXT_ORIGIN, config.OV_TEXT_FONT, config.OV_TEXT_SCALE, config.OV_TEXT_COLOR, config.OV_TEXT_THICKNESS)
-    camera_status.recording_frame_count += 1
+    if is_encoding:
+        camera_status.recording_frame_count += 1
 
 @app.route('/stop', methods=['GET'])
 def stop_recording():
     print("Stop recording requested")
-    camera_status.is_recording = False
-    camera.pre_callback = None
-    camera.stop_encoder()
-    full_data_path = os.path.join(config.DATA_FOLDER, camera_status.data_filename)
-    print("Saving {:d} frames of data to {:s}".format(camera_status.recording_frame_count, full_data_path))
-    np.save(full_data_path, camera_status.data[:camera_status.recording_frame_count])
+    with recording_lock:
+        if not camera_status.is_recording:
+            return render_index()
+
+        # Stop sampling and encoding between frames, so both end on the same frame.
+        # camera.stop_encoder() can't do this. The camera keeps running for the live preview.
+        with camera.lock:
+            camera.pre_callback = None
+            camera.encoders.discard(camera_status.encoder)
+        camera_status.is_recording = False
+
+        try:
+            camera_status.encoder.stop()    # writes any frames it still holds
+        finally:
+            camera_status.writer.close()
+        print("Saved {:d} frames of data to {:s}".format(camera_status.recording_frame_count, os.path.join(config.DATA_FOLDER, camera_status.data_filename)))
     return render_index()
 
 @app.route('/start', methods=['GET'])
@@ -113,25 +128,37 @@ def start_recording():
     basename = request.args.get('basename', default=None, type=str)
     print("Start recording requested {:s}".format(basename))
 
-    # generate filename based on timestamp
-    timestamp = time.strftime("%Y%m%d-%H%M%S")
-    filename = f"{basename}_{timestamp}.mjpeg"
-    full_path = os.path.join(config.DATA_FOLDER, filename)
+    with recording_lock:
+        if camera_status.is_recording:
+            return render_index()
 
-    # create encoder and start recording. Pre-pend data folder to filename
-    camera.pre_callback = cb_frame
+        # generate filename based on timestamp
+        timestamp = time.strftime("%Y%m%d-%H%M%S")
+        filename = f"{basename}_{timestamp}.mjpeg"
+        data_filename = filename + ".npy"
 
-    encoder = MJPEGEncoder(1000000)
-    fileoutput = FileOutput(os.path.join(config.DATA_FOLDER, filename))
-    encoder.output = fileoutput
-    camera.start_encoder(encoder, name="main")
+        # Pre-pend data folder to filename
+        encoder = MJPEGEncoder(1000000)
+        encoder.output = FileOutput(os.path.join(config.DATA_FOLDER, filename))
+        writer = SyncDataWriter(os.path.join(config.DATA_FOLDER, data_filename), config.SYNC_WRITE_INTERVAL)
 
-    camera_status.is_recording = True
-    camera_status.recording_start_time = time.time()
-    camera_status.recording_frame_count = 0
-    camera_status.recording_filename = filename
-    camera_status.data_filename = filename + ".npy"
-    camera_status.data = np.full((21600), -1, dtype=np.int8)
+        # cb_frame uses these, so set them before it can be called
+        camera_status.recording_start_time = time.time()
+        camera_status.recording_frame_count = 0
+        camera_status.recording_filename = filename
+        camera_status.data_filename = data_filename
+        camera_status.writer = writer
+        camera_status.encoder = encoder
+
+        # cb_frame does not sample until start_encoder has added the encoder
+        camera.pre_callback = cb_frame
+        try:
+            camera.start_encoder(encoder, name="main")
+        except Exception:
+            camera.pre_callback = None
+            writer.close()
+            raise
+        camera_status.is_recording = True
 
     return render_index()   
 
