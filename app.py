@@ -7,6 +7,7 @@ import time
 from datetime import datetime
 import glob
 import threading
+from urllib.parse import urlsplit
 from flask import Flask, render_template, Response, request, jsonify, send_from_directory, redirect, url_for
 import flask_cors
 
@@ -30,6 +31,9 @@ from RPiVidSyncGPIO import RPiVidSyncGPIO
 
 # writes sync data to disk during recording
 from sync_data_writer import SyncDataWriter
+
+# sends several files as one zip
+from zip_stream import zip_stream
 
 # camera status class
 # Source - https://stackoverflow.com/a/47955313
@@ -315,6 +319,84 @@ def status():
 def list_files():
      filenames=os.listdir(config.DATA_FOLDER)
      return render_template('list.html', files=filenames )
+
+def find_recordings(names):
+    """Check selected video names. Returns (paths, error response), one of which is None.
+
+    Call with recording_lock held.
+    """
+    if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
+        return None, (jsonify(error="No recordings selected"), 400)
+    # Only accept names that are in the data folder, which also rules out paths like ../
+    videos = {os.path.basename(f): f for f in glob.glob(os.path.join(config.DATA_FOLDER, '*.mjpeg'))}
+    names = list(dict.fromkeys(names))
+    unknown = [n for n in names if n not in videos]
+    if unknown:
+        return None, (jsonify(error="Not found: " + ", ".join(unknown) + ". Reload the page and try again."), 404)
+    if camera_status.is_recording and camera_status.recording_filename in names:
+        return None, (jsonify(error=camera_status.recording_filename + " is still being recorded"), 409)
+    return [videos[n] for n in names], None
+
+@app.route('/files/download', methods=['POST'])
+def download_selected():
+    """Send the selected videos and their npy files as one zip."""
+    files = []
+    def close_files():
+        for _, f in files:
+            f.close()
+
+    # Open everything first, so that a problem is reported instead of sending a broken zip,
+    # and deleting a file during the download doesn't affect it.
+    with recording_lock:
+        paths, error = find_recordings(request.form.getlist('name'))
+        if error:
+            return error
+        try:
+            for path in paths:
+                files.append((os.path.basename(path), open(path, 'rb')))
+                try:
+                    files.append((os.path.basename(path) + '.npy', open(path + '.npy', 'rb')))
+                except FileNotFoundError:
+                    pass    # send the video alone
+        except OSError as e:
+            close_files()
+            return jsonify(error=f"Could not read the files: {e.strerror}"), 500
+
+    response = Response(zip_stream(files), mimetype='application/zip')
+    response.call_on_close(close_files)
+    zip_name = time.strftime("vidsync_%Y%m%d-%H%M%S.zip")
+    response.headers['Content-Disposition'] = f'attachment; filename="{zip_name}"'
+    return response
+
+@app.route('/files/delete', methods=['POST'])
+def delete_selected():
+    """Permanently delete the selected videos and their npy files."""
+    # CORS is open to every site, so make sure this came from our own page
+    origin = request.headers.get('Origin')
+    if origin is not None and urlsplit(origin).netloc != request.host:
+        return jsonify(error="Files can only be deleted from the Video Sync page"), 403
+
+    data = request.get_json(silent=True)
+    deleted = []
+    failed = []
+    with recording_lock:
+        paths, error = find_recordings(data.get('names') if isinstance(data, dict) else None)
+        if error:
+            return error
+        for path in paths:
+            name = os.path.basename(path)
+            try:
+                # Video last. If it can't be deleted, it stays in the list and can be tried again.
+                try:
+                    os.remove(path + '.npy')
+                except FileNotFoundError:
+                    pass
+                os.remove(path)
+                deleted.append(name)
+            except OSError as e:
+                failed.append({"name": name, "error": e.strerror})
+    print("Deleted {}, failed {}".format(deleted, failed))
+    return jsonify(deleted=deleted, failed=failed)
 
 @app.route('/files/<path:filename>')
 def download(filename):

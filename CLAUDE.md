@@ -33,6 +33,8 @@ python vidextract.py --file <path>.mjpeg   # prints .npy shape and video frame c
 
 **Focus**: `POST /focus` (`{"position": <dioptres>}`) and `POST /focus/auto` move the Camera Module 3 lens. Autofocus scans once, then holds the result in manual mode. Both hold `recording_lock` and return 409 while recording. The position is saved to `config.FOCUS_FILE` (`focus.json`, not in git) and restored at startup. Don't use picamera2's `autofocus_cycle()`: it blocks the preview until the scan ends.
 
+**Selected files**: `POST /files/download` (form field `name`, repeated) streams a zip through `zip_stream.py`, which has no hardware imports. `POST /files/delete` (`{"names": [...]}`) deletes permanently. Both take video names, include the matching `.npy`, and refuse the recording in progress. `find_recordings` accepts only names found in the data folder, so paths can't escape it. Delete removes the `.npy` first and the video last, so a failed delete stays in the list. It also checks `Origin`, because CORS is open to every site. There is no login.
+
 `config_vidsync.py` holds the hardware-specific settings: GPIO chip and line names, data folder, camera sizes and formats, overlay text style. `RPiVidSyncGPIO.py` wraps gpiod.
 
 ## Gotchas

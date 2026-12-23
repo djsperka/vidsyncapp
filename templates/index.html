@@ -49,6 +49,17 @@
       button.stop { background: #b42318; }
       #start-form { display: grid; gap: 10px; }
       #start-form input { width: 100%; }
+      .file-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 14px; margin-top: 14px; }
+      #selection { min-width: 190px; }
+      button.delete { background: #b42318; }
+      button.cancel { background: #52606d; }
+      button.delete:disabled { background: #9aa5b1; }
+      dialog { width: min(520px, calc(100vw - 32px)); padding: 20px; border: 1px solid #9aa5b1; border-radius: 8px; color: inherit; }
+      dialog::backdrop { background: rgb(0 0 0 / 0.5); }
+      dialog h3 { margin: 0 0 10px; font-size: 18px; }
+      dialog ul { max-height: 40vh; margin: 0 0 12px; padding-left: 22px; overflow-y: auto; overflow-wrap: anywhere; }
+      .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+      .error { margin: 0 0 12px; color: #b42318; white-space: pre-line; overflow-wrap: anywhere; }
       .table-wrap { width: fit-content; max-width: 100%; margin: 0 auto; overflow-x: auto; }
       /* Header row (38px) plus config.FILES_VISIBLE file rows (41px each). The header stays in view. */
       .table-wrap.scroll { max-height: calc(38px + {{ files_visible }} * 41px); overflow-y: scroll; }
@@ -101,14 +112,16 @@
       <section>
         <h2>Files</h2>
         {% if files %}
+        <form id="files-form" action="{{ url_for('download_selected') }}" method="post">
         <div class="table-wrap {{ 'scroll' if files | length > files_visible }}">
           <table>
             <thead>
-              <tr><th>Name</th><th>Created</th><th>Download</th><th class="size">Video size</th></tr>
+              <tr><th><input type="checkbox" id="select-all" autocomplete="off" aria-label="Select all recordings"></th><th>Name</th><th>Created</th><th>Download</th><th class="size">Video size</th></tr>
             </thead>
             <tbody>
             {% for (file,sz,created) in files %}
               <tr>
+                <td><input type="checkbox" class="select" name="name" value="{{ file }}" data-size="{{ sz }}" autocomplete="off" aria-label="Select {{ file }}"></td>
                 <td>{{ file }}</td>
                 <td>{{ created }}</td>
                 <td><a href="{{ url_for('download', filename=file) }}">video</a> &nbsp; <a href="{{ url_for('download', filename=file + '.npy') }}">npy</a></td>
@@ -118,11 +131,28 @@
             </tbody>
           </table>
         </div>
+        <div class="file-actions">
+          <span id="selection" role="status"></span>
+          <button type="submit" id="download-selected" disabled>Download selected</button>
+          <button type="button" id="delete-selected" class="delete" disabled>Delete selected…</button>
+        </div>
+        </form>
         {% else %}
         <p>No recordings yet.</p>
         {% endif %}
       </section>
     </main>
+
+    <dialog id="delete-dialog" aria-labelledby="delete-title">
+      <h3 id="delete-title"></h3>
+      <ul id="delete-list"></ul>
+      <p id="delete-text">The video and npy files will be permanently deleted. This can't be undone.</p>
+      <p id="delete-error" class="error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" id="delete-cancel" class="cancel" autofocus>Cancel</button>
+        <button type="button" id="delete-confirm" class="delete"></button>
+      </div>
+    </dialog>
 
     <script>
       const el = (id) => document.getElementById(id)
@@ -206,6 +236,91 @@
       }
       showFocus()
 
+      // Selecting files. There are no checkboxes if there are no recordings.
+      const boxes = [...document.querySelectorAll("input.select")]
+      const selectedBoxes = () => boxes.filter((box) => box.checked)
+      const plural = (n) => `${n} recording${n === 1 ? "" : "s"}`
+      let toDelete = []
+      let deleteFinished = false
+
+      function sizeText(list) {
+        const bytes = list.reduce((sum, box) => sum + Number(box.dataset.size), 0)
+        return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+      }
+
+      function showSelection() {
+        if (!boxes.length) return
+        const chosen = selectedBoxes()
+        const available = boxes.filter((box) => !box.disabled)
+        el("selection").textContent = chosen.length ? `${chosen.length} selected (${sizeText(chosen)})` : "None selected"
+        el("download-selected").disabled = !chosen.length
+        el("delete-selected").disabled = !chosen.length
+        el("select-all").checked = chosen.length > 0 && chosen.length === available.length
+        el("select-all").indeterminate = chosen.length > 0 && chosen.length < available.length
+      }
+
+      // The recording in progress can't be downloaded or deleted
+      function lockActiveFile(name) {
+        for (const box of boxes) {
+          box.disabled = box.value === name
+          if (box.disabled) box.checked = false
+        }
+        showSelection()
+      }
+
+      if (boxes.length) {
+        for (const box of boxes) box.onchange = showSelection
+        el("select-all").onchange = () => {
+          for (const box of boxes) if (!box.disabled) box.checked = el("select-all").checked
+          showSelection()
+        }
+        el("delete-selected").onclick = () => {
+          const chosen = selectedBoxes()
+          if (!chosen.length) return
+          toDelete = chosen.map((box) => box.value)
+          deleteFinished = false
+          el("delete-title").textContent = `Delete ${plural(chosen.length)} (${sizeText(chosen)})?`
+          el("delete-list").replaceChildren(...toDelete.map((name) => {
+            const item = document.createElement("li")
+            item.textContent = name
+            return item
+          }))
+          el("delete-text").hidden = false
+          el("delete-error").textContent = ""
+          el("delete-cancel").textContent = "Cancel"
+          el("delete-confirm").textContent = `Delete ${plural(chosen.length)}`
+          el("delete-confirm").hidden = false
+          el("delete-confirm").disabled = false
+          el("delete-dialog").showModal()
+        }
+        el("delete-cancel").onclick = () => el("delete-dialog").close()
+        // Also runs when the dialog is closed with Esc
+        el("delete-dialog").onclose = () => { if (deleteFinished) location.reload() }
+        el("delete-confirm").onclick = async () => {
+          el("delete-confirm").disabled = true
+          el("delete-error").textContent = ""
+          try {
+            const result = await post("/files/delete", { names: toDelete })
+            deleteFinished = true
+            if (!result.failed.length) {
+              el("delete-dialog").close()
+              return
+            }
+            el("delete-title").textContent = `Deleted ${result.deleted.length} of ${plural(toDelete.length)}`
+            el("delete-list").replaceChildren()
+            el("delete-text").hidden = true
+            el("delete-error").textContent =
+              "Could not delete:\n" + result.failed.map((f) => `${f.name}: ${f.error}`).join("\n")
+            el("delete-confirm").hidden = true
+            el("delete-cancel").textContent = "Close"
+          } catch (err) {
+            el("delete-error").textContent = `Could not delete: ${err.message}`
+            el("delete-confirm").disabled = false
+          }
+        }
+        showSelection()
+      }
+
       const source = new EventSource("/status")
       source.onmessage = (e) => {
         const status = JSON.parse(e.data)
@@ -220,6 +335,7 @@
           el("frames").textContent = status.frames
         }
         recording = status.is_recording
+        lockActiveFile(recording ? status.filename : null)
         if (recording) dragging = false
         if (!dragging && !sending && !autofocusing) slider.value = status.focus
         showFocus()
