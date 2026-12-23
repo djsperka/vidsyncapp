@@ -104,12 +104,13 @@
         <div class="table-wrap {{ 'scroll' if files | length > files_visible }}">
           <table>
             <thead>
-              <tr><th>Name</th><th>Download</th><th class="size">Video size</th></tr>
+              <tr><th>Name</th><th>Created</th><th>Download</th><th class="size">Video size</th></tr>
             </thead>
             <tbody>
-            {% for (file,sz) in files %}
+            {% for (file,sz,created) in files %}
               <tr>
                 <td>{{ file }}</td>
+                <td>{{ created }}</td>
                 <td><a href="{{ url_for('download', filename=file) }}">video</a> &nbsp; <a href="{{ url_for('download', filename=file + '.npy') }}">npy</a></td>
                 <td class="size">{{ '%.2f' | format(sz / 1024 / 1024) }} MB</td>
               </tr>

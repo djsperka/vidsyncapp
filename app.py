@@ -2,7 +2,9 @@
 import os
 import json
 import math
+import re
 import time
+from datetime import datetime
 import glob
 import threading
 from flask import Flask, render_template, Response, request, jsonify, send_from_directory, redirect, url_for
@@ -142,9 +144,23 @@ app = Flask(__name__)
 flask_cors.CORS(app)
 
 
+def get_created_time(path):
+    """Get the time a video was created, as text."""
+    # /start puts it in the filename. The file's own modified time is when recording ended,
+    # so only use that for files that were named some other way.
+    created = datetime.fromtimestamp(os.stat(path).st_mtime)
+    match = re.search(r"_(\d{8}-\d{6})\.mjpeg$", path)
+    if match:
+        try:
+            created = datetime.strptime(match.group(1), "%Y%m%d-%H%M%S")
+        except ValueError:
+            pass
+    return created.strftime("%Y-%m-%d %H:%M:%S")
+
 def render_index():
     #filenames=[os.path.basename(f) for f in glob.glob(os.path.join(config.DATA_FOLDER, '*.mjpeg'))]
-    filenames=[(os.path.basename(f),os.stat(f).st_size) for f in glob.glob(os.path.join(config.DATA_FOLDER, '*.mjpeg'))]
+    filenames=[(os.path.basename(f),os.stat(f).st_size,get_created_time(f)) for f in glob.glob(os.path.join(config.DATA_FOLDER, '*.mjpeg'))]
+    filenames.sort(key=lambda f: f[2], reverse=True)    # newest first
     return render_template('index.html', is_recording=camera_status.is_recording, files=filenames,
                            focus=camera_status.focus_position, focus_max=config.FOCUS_MAX,
                            files_visible=config.FILES_VISIBLE)
