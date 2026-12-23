@@ -2,6 +2,7 @@
 Config.py
 Configuration vars for rpi cam sync project
 '''
+import os
 from cv2 import FONT_HERSHEY_SIMPLEX
 
 # device name for the chip
@@ -19,6 +20,9 @@ DATA_FOLDER = "/home/cclab/work/data"
 # seconds between writes of sync data to disk while recording
 SYNC_WRITE_INTERVAL = 5.0
 
+# number of files visible at a time on the web page, the rest are reached by scrolling
+FILES_VISIBLE = 8
+
 # overlay text
 OV_TEXT_COLOR = (0, 255, 0)
 OV_TEXT_ORIGIN = (0, 30)
@@ -33,3 +37,9 @@ CAMERA_MAIN_SIZE = (800, 600)
 CAMERA_MAIN_FORMAT = 'RGB888'
 CAMERA_LORES_SIZE = (640, 320)
 CAMERA_LORES_FORMAT = 'YUV420'
+
+# focus, in dioptres (1 / distance in meters). 15 is about 7 cm.
+FOCUS_MAX = 15.0
+
+# the last focus position is saved here and restored at startup
+FOCUS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "focus.json")

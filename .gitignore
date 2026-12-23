@@ -5,3 +5,7 @@
 __pycache__/
 *.py[cod]
 *$py.class
+
+# saved focus position
+focus.json
+focus.json.tmp

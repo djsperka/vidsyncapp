@@ -9,40 +9,53 @@
       [hidden] { display: none !important; }
       body {
         margin: 0;
-        padding: 24px 16px 48px;
+        padding: 16px;
         background: #f3f4f6;
         color: #1f2933;
         font: 16px/1.5 system-ui, sans-serif;
       }
-      main { max-width: 850px; margin: 0 auto; }
-      h1 { margin: 0 0 20px; font-size: 28px; text-align: center; }
+      main { max-width: 1200px; margin: 0 auto; }
+      /* Preview takes the space that Recording doesn't need. They stack on narrow screens. */
+      .top { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 0 20px; }
+      @media (max-width: 800px) { .top { grid-template-columns: minmax(0, 1fr); } }
+      h1 { margin: 0 0 12px; font-size: 24px; text-align: center; }
       section {
         margin-bottom: 20px;
-        padding: 20px 24px 24px;
+        padding: 14px 20px 18px;
         background: #fff;
         border: 1px solid #d9dee4;
         border-radius: 8px;
         text-align: center;
       }
       h2 {
-        margin: 0 0 16px;
-        padding-bottom: 10px;
+        margin: 0 0 14px;
+        padding-bottom: 8px;
         border-bottom: 1px solid #d9dee4;
         font-size: 20px;
       }
-      .preview { display: block; width: 100%; height: auto; margin: 0 auto; background: #000; border-radius: 4px; }
+      .preview { display: block; max-width: 100%; max-height: max(240px, 60vh); margin: 0 auto; background: #000; border-radius: 4px; }
       .state { margin: 0 0 16px; font-weight: 600; }
       .state.recording { color: #b42318; }
-      .details { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px 40px; margin: 0 0 20px; }
+      .details { display: grid; gap: 12px; margin: 0 0 20px; }
       .details dt { color: #52606d; font-size: 14px; }
       .details dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+      .focus { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 14px; margin-top: 16px; }
+      .focus input { flex: 1 1 220px; max-width: 360px; }
+      .focus output { min-width: 110px; text-align: left; font-variant-numeric: tabular-nums; }
+      .note { min-height: 24px; margin: 8px 0 0; color: #52606d; font-size: 14px; }
+      button:disabled { background: #9aa5b1; cursor: default; }
       input[type=text] { padding: 8px 10px; border: 1px solid #9aa5b1; border-radius: 4px; font: inherit; }
       button { padding: 8px 18px; border: 0; border-radius: 4px; background: #1d5fa8; color: #fff; font: inherit; cursor: pointer; }
       button.stop { background: #b42318; }
-      .table-wrap { overflow-x: auto; }
-      table { margin: 0 auto; border-collapse: collapse; }
-      th, td { padding: 8px 16px; border-bottom: 1px solid #e4e7eb; text-align: left; }
-      th { color: #52606d; font-size: 14px; }
+      #start-form { display: grid; gap: 10px; }
+      #start-form input { width: 100%; }
+      .table-wrap { width: fit-content; max-width: 100%; margin: 0 auto; overflow-x: auto; }
+      /* Header row (38px) plus config.FILES_VISIBLE file rows (41px each). The header stays in view. */
+      .table-wrap.scroll { max-height: calc(38px + {{ files_visible }} * 41px); overflow-y: scroll; }
+      table { border-collapse: separate; border-spacing: 0; }
+      th, td { padding: 8px 16px; border-bottom: 1px solid #e4e7eb; text-align: left; white-space: nowrap; }
+      td { height: 41px; }
+      th { position: sticky; top: 0; height: 38px; background: #fff; color: #52606d; font-size: 14px; }
       .size { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
       a { color: #1d5fa8; }
     </style>
@@ -51,9 +64,19 @@
     <main>
       <h1>Video Sync App</h1>
 
+      <div class="top">
       <section>
         <h2>Preview</h2>
         <img class="preview" src="{{ url_for('video_feed') }}" alt="Live camera preview">
+        <div class="focus">
+          <label for="focus">Focus:</label>
+          <span>Far</span>
+          <input type="range" id="focus" min="0" max="{{ focus_max }}" step="0.05" value="{{ focus }}" {{ 'disabled' if is_recording }}>
+          <span>Near</span>
+          <output id="focus-distance" for="focus"></output>
+          <button type="button" id="autofocus" {{ 'disabled' if is_recording }}>Autofocus</button>
+        </div>
+        <p id="focus-note" class="note" role="status"></p>
       </section>
 
       <section>
@@ -73,11 +96,12 @@
           <button type="submit" class="stop">Stop Recording</button>
         </form>
       </section>
+      </div>
 
       <section>
         <h2>Files</h2>
         {% if files %}
-        <div class="table-wrap">
+        <div class="table-wrap {{ 'scroll' if files | length > files_visible }}">
           <table>
             <thead>
               <tr><th>Name</th><th>Download</th><th class="size">Video size</th></tr>
@@ -108,6 +132,79 @@
         return parts.map((n) => String(n).padStart(2, "0")).join(":")
       }
 
+      const slider = el("focus")
+      let recording = {{ is_recording | tojson }}
+      let dragging = false
+      let autofocusing = false
+      let sending = false
+      let nextPosition = null   // latest slider value not sent yet
+      let focusError = ""
+
+      function showFocus() {
+        const position = Number(slider.value)
+        const cm = 100 / position
+        el("focus-distance").textContent =
+          position < 0.1 ? "far away" : cm >= 100 ? `about ${(cm / 100).toFixed(1)} m` : `about ${Math.round(cm)} cm`
+        slider.disabled = recording || autofocusing
+        el("autofocus").disabled = recording || autofocusing || sending
+        el("autofocus").textContent = autofocusing ? "Focusing…" : "Autofocus"
+        el("focus-note").textContent = recording ? "Focus is locked while recording." : focusError
+      }
+
+      async function post(url, body) {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        })
+        const result = await response.json()
+        if (!response.ok) throw new Error(result.error)
+        return result
+      }
+
+      // One request at a time. Values skipped while waiting are dropped, but the last is always sent.
+      async function sendFocus() {
+        if (sending) return
+        sending = true
+        focusError = ""
+        try {
+          while (nextPosition !== null) {
+            const position = nextPosition
+            nextPosition = null
+            await post("/focus", { position })
+          }
+        } catch (err) {
+          nextPosition = null
+          focusError = `Could not set the focus: ${err.message}`
+        }
+        sending = false
+        showFocus()
+      }
+
+      slider.oninput = () => {
+        dragging = true
+        nextPosition = Number(slider.value)
+        showFocus()
+        sendFocus()
+      }
+      slider.onchange = () => { dragging = false }
+
+      el("autofocus").onclick = async () => {
+        autofocusing = true
+        focusError = ""
+        showFocus()
+        try {
+          const result = await post("/focus/auto", {})
+          slider.value = result.focus
+          if (!result.focused) focusError = "Autofocus didn't find a sharp position. Try the slider."
+        } catch (err) {
+          focusError = `Autofocus failed: ${err.message}`
+        }
+        autofocusing = false
+        showFocus()
+      }
+      showFocus()
+
       const source = new EventSource("/status")
       source.onmessage = (e) => {
         const status = JSON.parse(e.data)
@@ -121,6 +218,10 @@
           el("elapsed").textContent = formatTime(status.elapsed)
           el("frames").textContent = status.frames
         }
+        recording = status.is_recording
+        if (recording) dragging = false
+        if (!dragging && !sending && !autofocusing) slider.value = status.focus
+        showFocus()
       }
       // The browser reconnects by itself
       source.onerror = () => { el("state").textContent = "Connection lost, retrying…" }

@@ -31,6 +31,8 @@ python vidextract.py --file <path>.mjpeg   # prints .npy shape and video frame c
 
 `/status` is a server-sent events stream that sends `camera_status.status()` as JSON once a second. `templates/index.html` uses it to fill in the Recording section and to show either the Start or the Stop form.
 
+**Focus**: `POST /focus` (`{"position": <dioptres>}`) and `POST /focus/auto` move the Camera Module 3 lens. Autofocus scans once, then holds the result in manual mode. Both hold `recording_lock` and return 409 while recording. The position is saved to `config.FOCUS_FILE` (`focus.json`, not in git) and restored at startup. Don't use picamera2's `autofocus_cycle()`: it blocks the preview until the scan ends.
+
 `config_vidsync.py` holds the hardware-specific settings: GPIO chip and line names, data folder, camera sizes and formats, overlay text style. `RPiVidSyncGPIO.py` wraps gpiod.
 
 ## Gotchas

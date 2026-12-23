@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 import os
 import json
+import math
 import time
 import glob
 import threading
@@ -14,7 +15,7 @@ import config_vidsync as config
 from picamera2 import MappedArray, Picamera2
 from picamera2.encoders import H264Encoder, MJPEGEncoder
 from picamera2.outputs import FileOutput
-from libcamera import Transform
+from libcamera import Transform, controls
 
 # opencv
 import cv2
@@ -45,12 +46,14 @@ class CameraStatus:
     data_filename: str = ''
     writer: SyncDataWriter = None
     encoder: MJPEGEncoder = None
+    focus_position: float = 1.0     # dioptres (1 / distance in meters), 0 is far away
 
     def status(self) -> dict:
         if not self.is_recording:
-            return {"is_recording": False}
+            return {"is_recording": False, "focus": self.focus_position}
         return {
             "is_recording": True,
+            "focus": self.focus_position,
             "filename": self.recording_filename,
             "elapsed": time.time() - self.recording_start_time,
             "frames": self.recording_frame_count,
@@ -72,7 +75,66 @@ camera.configure("video")
 
 camera.start()
 camera_status = CameraStatus()
-recording_lock = threading.Lock()      # held while starting or stopping a recording
+recording_lock = threading.Lock()      # held while starting or stopping a recording, or changing focus
+
+
+def set_focus(position):
+    """Move the lens to a fixed position and hold it there."""
+    position = min(max(float(position), 0.0), config.FOCUS_MAX)
+    camera.set_controls({"AfMode": controls.AfModeEnum.Manual, "LensPosition": position})
+    camera_status.focus_position = position
+
+def save_focus():
+    # Write a new file and rename it, so that the old one is never left half written
+    tmp = config.FOCUS_FILE + ".tmp"
+    try:
+        with open(tmp, "w") as f:
+            json.dump({"position": camera_status.focus_position}, f)
+        os.replace(tmp, config.FOCUS_FILE)
+    except OSError as e:
+        print("Could not save focus to {:s}: {}".format(config.FOCUS_FILE, e))
+
+def parse_focus(data):
+    """Get the position from {"position": number}. Raises ValueError if it isn't valid."""
+    position = data.get("position") if isinstance(data, dict) else None
+    if isinstance(position, bool) or not isinstance(position, (int, float)):
+        raise ValueError("position must be a number")
+    try:
+        position = float(position)
+    except OverflowError:
+        raise ValueError("position is too large")
+    if not math.isfinite(position):
+        raise ValueError("position must be finite")
+    return position
+
+def load_focus():
+    try:
+        with open(config.FOCUS_FILE) as f:
+            return parse_focus(json.load(f))
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError) as e:
+        print("Could not read focus from {:s}, using the default: {}".format(config.FOCUS_FILE, e))
+    return CameraStatus.focus_position
+
+def autofocus(timeout=5.0):
+    """Focus once. Returns the lens position, or None if it didn't focus."""
+    # Not camera.autofocus_cycle(), because that blocks the preview until it finishes
+    camera.set_controls({"AfMode": controls.AfModeEnum.Auto, "AfTrigger": controls.AfTriggerEnum.Start})
+    scanning = False
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        metadata = camera.capture_metadata()
+        state = metadata.get("AfState")
+        if state == controls.AfStateEnum.Scanning:
+            scanning = True
+        elif scanning and state == controls.AfStateEnum.Focused:
+            return metadata["LensPosition"]
+        elif scanning and state == controls.AfStateEnum.Failed:
+            return None
+    return None
+
+set_focus(load_focus())
 
 
 
@@ -83,7 +145,9 @@ flask_cors.CORS(app)
 def render_index():
     #filenames=[os.path.basename(f) for f in glob.glob(os.path.join(config.DATA_FOLDER, '*.mjpeg'))]
     filenames=[(os.path.basename(f),os.stat(f).st_size) for f in glob.glob(os.path.join(config.DATA_FOLDER, '*.mjpeg'))]
-    return render_template('index.html', is_recording=camera_status.is_recording, files=filenames)
+    return render_template('index.html', is_recording=camera_status.is_recording, files=filenames,
+                           focus=camera_status.focus_position, focus_max=config.FOCUS_MAX,
+                           files_visible=config.FILES_VISIBLE)
 
 @app.route('/', methods=['GET', 'POST'])
 def index():
@@ -167,6 +231,34 @@ def start_recording():
         camera_status.is_recording = True
 
     return redirect(url_for('index'))
+
+@app.route('/focus', methods=['POST'])
+def focus():
+    try:
+        position = parse_focus(request.get_json(silent=True))
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    with recording_lock:
+        if camera_status.is_recording:
+            return jsonify(error="Focus is locked while recording"), 409
+        set_focus(position)
+        save_focus()
+        return jsonify(focus=camera_status.focus_position)
+
+@app.route('/focus/auto', methods=['POST'])
+def focus_auto():
+    with recording_lock:
+        if camera_status.is_recording:
+            return jsonify(error="Focus is locked while recording"), 409
+        position = None
+        try:
+            position = autofocus()
+        finally:
+            # hold the new position, or go back to the previous one
+            set_focus(camera_status.focus_position if position is None else position)
+        if position is not None:
+            save_focus()
+        return jsonify(focus=camera_status.focus_position, focused=position is not None)
 
 def gen(camera):
     """Video streaming generator function."""
