@@ -29,7 +29,7 @@ python vidextract.py --file <path>.mjpeg   # prints .npy shape and video frame c
 - **Sync data**: `SyncDataWriter` (`sync_data_writer.py`) holds samples in memory, and a background thread adds them to the `.npy` every `config.SYNC_WRITE_INTERVAL` seconds, updating the length in the header in place. The file can be read with `np.load` during recording or after a crash. `append` never touches the disk, so it doesn't delay the camera callback. This module has no hardware imports.
 - **Live preview**: `/video_feed` streams multipart JPEG through `Camera` (`camera_pi2.py`), a `BaseCamera` (`base_camera.py`) subclass. One background thread captures JPEGs and wakes every client through `CameraEvent`; it exits after 10 seconds with no clients and restarts on the next request. State is on the class, not the instance.
 
-`/status` is a server-sent events stream of `camera_status.status()`, which `templates/index.html` inserts as HTML.
+`/status` is a server-sent events stream that sends `camera_status.status()` as JSON once a second. `templates/index.html` uses it to fill in the Recording section and to show either the Start or the Stop form.
 
 `config_vidsync.py` holds the hardware-specific settings: GPIO chip and line names, data folder, camera sizes and formats, overlay text style. `RPiVidSyncGPIO.py` wraps gpiod.
 

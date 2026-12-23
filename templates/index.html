@@ -1,47 +1,129 @@
-<html>
+<!DOCTYPE html>
+<html lang="en">
   <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Video Sync App</title>
+    <style>
+      * { box-sizing: border-box; }
+      [hidden] { display: none !important; }
+      body {
+        margin: 0;
+        padding: 24px 16px 48px;
+        background: #f3f4f6;
+        color: #1f2933;
+        font: 16px/1.5 system-ui, sans-serif;
+      }
+      main { max-width: 850px; margin: 0 auto; }
+      h1 { margin: 0 0 20px; font-size: 28px; text-align: center; }
+      section {
+        margin-bottom: 20px;
+        padding: 20px 24px 24px;
+        background: #fff;
+        border: 1px solid #d9dee4;
+        border-radius: 8px;
+        text-align: center;
+      }
+      h2 {
+        margin: 0 0 16px;
+        padding-bottom: 10px;
+        border-bottom: 1px solid #d9dee4;
+        font-size: 20px;
+      }
+      .preview { display: block; width: 100%; height: auto; margin: 0 auto; background: #000; border-radius: 4px; }
+      .state { margin: 0 0 16px; font-weight: 600; }
+      .state.recording { color: #b42318; }
+      .details { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px 40px; margin: 0 0 20px; }
+      .details dt { color: #52606d; font-size: 14px; }
+      .details dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+      input[type=text] { padding: 8px 10px; border: 1px solid #9aa5b1; border-radius: 4px; font: inherit; }
+      button { padding: 8px 18px; border: 0; border-radius: 4px; background: #1d5fa8; color: #fff; font: inherit; cursor: pointer; }
+      button.stop { background: #b42318; }
+      .table-wrap { overflow-x: auto; }
+      table { margin: 0 auto; border-collapse: collapse; }
+      th, td { padding: 8px 16px; border-bottom: 1px solid #e4e7eb; text-align: left; }
+      th { color: #52606d; font-size: 14px; }
+      .size { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+      a { color: #1d5fa8; }
+    </style>
   </head>
   <body>
-    <h1>Video Sync App</h1>
-    <img src="{{ url_for('video_feed') }}">
-    <div id="msg-box"></div>
-      <script>
-        var source = new EventSource("/status")
-        source.onopen = (e) => console.log("Connection opened")
-        source.onerror = (e) => console.log("Error:", event)
-        source.onmessage = (e) => {
-          if (event.data !== "[DONE]") {
-            document.getElementById("msg-box").innerHTML = event.data
-          } else {
-            console.log("Connection closed")
-            source.close()
-          }
-        }
-      </script>
-      {% if is_recording==False %} 
-      <form action="/start" method="get">
-        <label for="basename">name:</label><br>
-        <input type="text" id="basename" name="basename" value="test"><br>
-        <input type="submit" value="Start Recording">
-      </form>
-      {% else %}
-      <form action="/stop" method="get">
-        <input type="submit" value="Stop Recording">
-      </form>
-      {% endif %}
-      <hr>
-        <h2>Download files:</h2>
-        <table>
-            {% for (file,sz) in files %}
-            {% set ftxt = file + ".npy" %}
-            {% set mb = (sz / 1024 / 1024) | round(2) %}
-                <tr>
-                    <td>{{file}}</td><td><a href="{{url_for('download', filename=file)}}">video</a></td><td><a href="{{url_for('download', filename=ftxt)}}">npy</a></td>
-                    <td>({{mb}} MB)</td>
-                </tr>
-            {% endfor %}
-        </table>
+    <main>
+      <h1>Video Sync App</h1>
 
+      <section>
+        <h2>Preview</h2>
+        <img class="preview" src="{{ url_for('video_feed') }}" alt="Live camera preview">
+      </section>
+
+      <section>
+        <h2>Recording</h2>
+        <p id="state" class="state {{ 'recording' if is_recording }}">{{ 'Recording' if is_recording else 'Not recording' }}</p>
+        <dl id="details" class="details" hidden>
+          <div><dt>File</dt><dd id="filename"></dd></div>
+          <div><dt>Elapsed time</dt><dd id="elapsed"></dd></div>
+          <div><dt>Frames</dt><dd id="frames"></dd></div>
+        </dl>
+        <form id="start-form" action="/start" method="get" {{ 'hidden' if is_recording }}>
+          <label for="basename">Name:</label>
+          <input type="text" id="basename" name="basename" value="test">
+          <button type="submit">Start Recording</button>
+        </form>
+        <form id="stop-form" action="/stop" method="get" {{ 'hidden' if not is_recording }}>
+          <button type="submit" class="stop">Stop Recording</button>
+        </form>
+      </section>
+
+      <section>
+        <h2>Files</h2>
+        {% if files %}
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Name</th><th>Download</th><th class="size">Video size</th></tr>
+            </thead>
+            <tbody>
+            {% for (file,sz) in files %}
+              <tr>
+                <td>{{ file }}</td>
+                <td><a href="{{ url_for('download', filename=file) }}">video</a> &nbsp; <a href="{{ url_for('download', filename=file + '.npy') }}">npy</a></td>
+                <td class="size">{{ '%.2f' | format(sz / 1024 / 1024) }} MB</td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <p>No recordings yet.</p>
+        {% endif %}
+      </section>
+    </main>
+
+    <script>
+      const el = (id) => document.getElementById(id)
+
+      function formatTime(seconds) {
+        const s = Math.floor(seconds)
+        const parts = [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60]
+        return parts.map((n) => String(n).padStart(2, "0")).join(":")
+      }
+
+      const source = new EventSource("/status")
+      source.onmessage = (e) => {
+        const status = JSON.parse(e.data)
+        el("state").textContent = status.is_recording ? "Recording" : "Not recording"
+        el("state").classList.toggle("recording", status.is_recording)
+        el("details").hidden = !status.is_recording
+        el("start-form").hidden = status.is_recording
+        el("stop-form").hidden = !status.is_recording
+        if (status.is_recording) {
+          el("filename").textContent = status.filename
+          el("elapsed").textContent = formatTime(status.elapsed)
+          el("frames").textContent = status.frames
+        }
+      }
+      // The browser reconnects by itself
+      source.onerror = () => { el("state").textContent = "Connection lost, retrying…" }
+    </script>
   </body>
 </html>

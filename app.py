@@ -1,9 +1,10 @@
 #!/usr/bin/env python
 import os
+import json
 import time
 import glob
 import threading
-from flask import Flask, render_template, Response, request, jsonify, send_from_directory
+from flask import Flask, render_template, Response, request, jsonify, send_from_directory, redirect, url_for
 import flask_cors
 
 # local hardware-specific definitions here
@@ -45,11 +46,15 @@ class CameraStatus:
     writer: SyncDataWriter = None
     encoder: MJPEGEncoder = None
 
-    def status(self) -> str:
-        if self.is_recording:
-            elapsed_time = time.time() - self.recording_start_time
-            return f"Recording: {self.recording_filename}<br>Elapsed Time: {elapsed_time:.2f} seconds<br>Frames Recorded: {self.recording_frame_count}"
-        return "Not recording"
+    def status(self) -> dict:
+        if not self.is_recording:
+            return {"is_recording": False}
+        return {
+            "is_recording": True,
+            "filename": self.recording_filename,
+            "elapsed": time.time() - self.recording_start_time,
+            "frames": self.recording_frame_count,
+        }
 
 
 
@@ -101,12 +106,13 @@ def cb_frame(request):
     if is_encoding:
         camera_status.recording_frame_count += 1
 
+# /start and /stop redirect to the index page, so that reloading the page can't repeat them
 @app.route('/stop', methods=['GET'])
 def stop_recording():
     print("Stop recording requested")
     with recording_lock:
         if not camera_status.is_recording:
-            return render_index()
+            return redirect(url_for('index'))
 
         # Stop sampling and encoding between frames, so both end on the same frame.
         # camera.stop_encoder() can't do this. The camera keeps running for the live preview.
@@ -120,7 +126,7 @@ def stop_recording():
         finally:
             camera_status.writer.close()
         print("Saved {:d} frames of data to {:s}".format(camera_status.recording_frame_count, os.path.join(config.DATA_FOLDER, camera_status.data_filename)))
-    return render_index()
+    return redirect(url_for('index'))
 
 @app.route('/start', methods=['GET'])
 def start_recording():
@@ -130,7 +136,7 @@ def start_recording():
 
     with recording_lock:
         if camera_status.is_recording:
-            return render_index()
+            return redirect(url_for('index'))
 
         # generate filename based on timestamp
         timestamp = time.strftime("%Y%m%d-%H%M%S")
@@ -160,7 +166,7 @@ def start_recording():
             raise
         camera_status.is_recording = True
 
-    return render_index()   
+    return redirect(url_for('index'))
 
 def gen(camera):
     """Video streaming generator function."""
@@ -180,7 +186,7 @@ def video_feed():
 def get_camera_status():
     while True:
         #yield f"data: The time is {time.strftime('%X')}\n\n"
-        yield f"data: {camera_status.status()}\n\n"
+        yield f"data: {json.dumps(camera_status.status())}\n\n"
         time.sleep(1)
 
 @app.route('/status')
