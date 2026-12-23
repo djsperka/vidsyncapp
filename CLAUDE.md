@@ -38,6 +38,5 @@ python vidextract.py --file <path>.mjpeg   # prints .npy shape and video frame c
 - The frame number/time overlay is drawn on `lores` only. The recording uses `main`, and the preview's `capture_file` call doesn't select a stream (picamera2 defaults to `main`), so neither shows it.
 - `config.CAMERA_BITRATE` is unused; the encoder bitrate is hardcoded in `/start`.
 - `/files` renders `list.html`, which doesn't exist. The index page lists the downloads instead.
-- `index.html` hardcodes `http://localhost:5000/status`, so status updates only work in a browser on the Pi itself.
 - `vidsync.py` is an earlier command-line version. It references `MyGPIO`, whose definition is commented out (it became `RPiVidSyncGPIO`), so it doesn't currently run.
 - `vidextract.py --save` is accepted but does nothing; the image-writing code is commented out.

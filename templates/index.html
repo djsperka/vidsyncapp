@@ -7,7 +7,7 @@
     <img src="{{ url_for('video_feed') }}">
     <div id="msg-box"></div>
       <script>
-        var source = new EventSource("http://localhost:5000/status")
+        var source = new EventSource("/status")
         source.onopen = (e) => console.log("Connection opened")
         source.onerror = (e) => console.log("Error:", event)
         source.onmessage = (e) => {
