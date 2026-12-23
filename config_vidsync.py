@@ -23,6 +23,9 @@ SYNC_WRITE_INTERVAL = 5.0
 # number of files visible at a time on the web page, the rest are reached by scrolling
 FILES_VISIBLE = 8
 
+# hashed password for the web page, written by set_password.py. Keep it outside the repo.
+AUTH_FILE = os.path.expanduser("~/.config/vidsyncapp/auth.json")
+
 # overlay text
 OV_TEXT_COLOR = (0, 255, 0)
 OV_TEXT_ORIGIN = (0, 30)

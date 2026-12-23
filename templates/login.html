@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Sign in - Video Sync App</title>
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; padding: 48px 16px; background: #f3f4f6; color: #1f2933; font: 16px/1.5 system-ui, sans-serif; }
+      main { max-width: 340px; margin: 0 auto; padding: 20px; background: #fff; border: 1px solid #d9dee4; border-radius: 8px; }
+      h1 { margin: 0 0 16px; font-size: 22px; text-align: center; }
+      form { display: grid; gap: 10px; }
+      input { width: 100%; padding: 8px 10px; border: 1px solid #9aa5b1; border-radius: 4px; font: inherit; }
+      button { padding: 8px 18px; border: 0; border-radius: 4px; background: #1d5fa8; color: #fff; font: inherit; cursor: pointer; }
+      .error { margin: 0; color: #b42318; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Video Sync App</h1>
+      <form action="{{ url_for('login') }}" method="post">
+        <label for="password">Password</label>
+        <input type="password" id="password" name="password" autocomplete="current-password" required autofocus>
+        {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+        <button type="submit">Sign in</button>
+      </form>
+    </main>
+  </body>
+</html>

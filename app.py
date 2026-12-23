@@ -9,7 +9,6 @@ import glob
 import threading
 from urllib.parse import urlsplit
 from flask import Flask, render_template, Response, request, jsonify, send_from_directory, redirect, url_for
-import flask_cors
 
 # local hardware-specific definitions here
 import config_vidsync as config
@@ -34,6 +33,9 @@ from sync_data_writer import SyncDataWriter
 
 # sends several files as one zip
 from zip_stream import zip_stream
+
+# password protection
+from auth import init_auth
 
 # camera status class
 # Source - https://stackoverflow.com/a/47955313
@@ -66,6 +68,10 @@ class CameraStatus:
         }
 
 
+
+# Exits here if no password has been set, before using the hardware
+app = Flask(__name__)
+init_auth(app, config.AUTH_FILE)
 
 gpio = RPiVidSyncGPIO(chip_id=config.CHIP_ID, led_line_id=config.LED_LINE_ID, input_line_id=config.INPUT_LINE_ID)
 
@@ -142,10 +148,6 @@ def autofocus(timeout=5.0):
 
 set_focus(load_focus())
 
-
-
-app = Flask(__name__)
-flask_cors.CORS(app)
 
 
 def get_created_time(path):
@@ -371,7 +373,7 @@ def download_selected():
 @app.route('/files/delete', methods=['POST'])
 def delete_selected():
     """Permanently delete the selected videos and their npy files."""
-    # CORS is open to every site, so make sure this came from our own page
+    # Make sure this came from our own page and not another website
     origin = request.headers.get('Origin')
     if origin is not None and urlsplit(origin).netloc != request.host:
         return jsonify(error="Files can only be deleted from the Video Sync page"), 403
