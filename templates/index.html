@@ -99,6 +99,9 @@
 
       <section>
         <h2>Recording</h2>
+        {% for message in get_flashed_messages() %}
+        <p class="error" role="alert">{{ message }}</p>
+        {% endfor %}
         <p id="state" class="state {{ 'recording' if is_recording }}">{{ 'Recording' if is_recording else 'Not recording' }}</p>
         <dl id="details" class="details" hidden>
           <div><dt>File</dt><dd id="filename"></dd></div>
@@ -111,6 +114,7 @@
           <button type="submit">Start Recording</button>
         </form>
         <form id="stop-form" action="/stop" method="get" {{ 'hidden' if not is_recording }}>
+          <input type="hidden" id="stop-filename" name="filename" value="{{ recording_filename }}">
           <button type="submit" class="stop">Stop Recording</button>
         </form>
       </section>
@@ -149,6 +153,19 @@
         {% endif %}
       </section>
     </main>
+
+    <dialog id="stop-dialog" aria-labelledby="stop-title">
+      <h3 id="stop-title">Stop this recording?</h3>
+      <dl class="details">
+        <div><dt>File</dt><dd id="stop-name"></dd></div>
+        <div><dt>Elapsed time</dt><dd id="stop-elapsed"></dd></div>
+      </dl>
+      <p>Someone else may have started it. It can't be resumed after it stops.</p>
+      <div class="dialog-actions">
+        <button type="button" id="stop-cancel" class="cancel" autofocus>Keep recording</button>
+        <button type="button" id="stop-confirm" class="stop">Stop Recording</button>
+      </div>
+    </dialog>
 
     <dialog id="delete-dialog" aria-labelledby="delete-title">
       <h3 id="delete-title"></h3>
@@ -243,6 +260,20 @@
         showFocus()
       }
       showFocus()
+
+      // Ask before stopping, because it may be someone else's recording
+      el("stop-form").onsubmit = (e) => {
+        e.preventDefault()
+        el("stop-name").textContent = el("stop-filename").value
+        el("stop-elapsed").textContent = el("elapsed").textContent
+        el("stop-confirm").disabled = false
+        el("stop-dialog").showModal()
+      }
+      el("stop-cancel").onclick = () => el("stop-dialog").close()
+      el("stop-confirm").onclick = () => {
+        el("stop-confirm").disabled = true
+        el("stop-form").submit()    // doesn't call onsubmit again
+      }
 
       // Selecting files. There are no checkboxes if there are no recordings.
       const boxes = [...document.querySelectorAll("input.select")]
@@ -341,6 +372,14 @@
           el("filename").textContent = status.filename
           el("elapsed").textContent = formatTime(status.elapsed)
           el("frames").textContent = status.frames
+        }
+        // Close the question if the recording it's about has ended
+        if (el("stop-dialog").open && (!status.is_recording || status.filename !== el("stop-name").textContent)) {
+          el("stop-dialog").close()
+        }
+        if (status.is_recording) {
+          el("stop-filename").value = status.filename
+          el("stop-elapsed").textContent = formatTime(status.elapsed)
         }
         recording = status.is_recording
         lockActiveFile(recording ? status.filename : null)

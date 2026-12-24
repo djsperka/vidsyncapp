@@ -46,13 +46,15 @@ Focus before you measure any positions in the image, because changing the focus 
 
 The section now shows "Recording" in red, with the file name, elapsed time and number of frames. Check that the frame count is going up.
 
+Only one recording can run at a time. If someone else is already recording, yours isn't started and a message tells you so.
+
 **Closing the page or signing out doesn't stop the recording.** You can come back later, or stop it from another computer.
 
 There is no time limit, but a recording uses roughly 1 GB per hour. Before a long one, ask whoever runs the Pi whether there is enough free space.
 
 ### 4. Stop recording
 
-Click **Stop Recording**. The new recording appears at the top of **Files**. If someone else stopped it, reload the page to see it.
+Click **Stop Recording**, check the file name and elapsed time, then confirm. Anyone signed in can stop any recording, so make sure it's yours. The new recording appears at the top of **Files**. If someone else stopped it, reload the page to see it.
 
 ### 5. Download
 

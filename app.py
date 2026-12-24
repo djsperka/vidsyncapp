@@ -8,7 +8,7 @@ from datetime import datetime
 import glob
 import threading
 from urllib.parse import urlsplit
-from flask import Flask, render_template, Response, request, jsonify, send_from_directory, redirect, url_for
+from flask import Flask, render_template, Response, request, jsonify, send_from_directory, redirect, url_for, flash
 
 # local hardware-specific definitions here
 import config_vidsync as config
@@ -172,6 +172,7 @@ def render_index():
     filenames=[(os.path.basename(f),os.stat(f).st_size,get_created_time(f)) for f in glob.glob(os.path.join(config.DATA_FOLDER, '*.mjpeg'))]
     filenames.sort(key=lambda f: f[2], reverse=True)    # newest first
     return render_template('index.html', is_recording=camera_status.is_recording, files=filenames,
+                           recording_filename=camera_status.recording_filename,
                            focus=camera_status.focus_position, focus_max=config.FOCUS_MAX,
                            files_visible=config.FILES_VISIBLE)
 
@@ -201,7 +202,12 @@ def cb_frame(request):
 def stop_recording():
     print("Stop recording requested")
     with recording_lock:
-        if not camera_status.is_recording:
+        # The page sends the recording that the user confirmed. It may have ended since,
+        # and someone else may have started another one.
+        filename = request.args.get('filename')
+        if not camera_status.is_recording or filename not in (None, camera_status.recording_filename):
+            if filename:
+                flash(f"{filename} had already been stopped, so nothing was changed.")
             return redirect(url_for('index'))
 
         # Stop sampling and encoding between frames, so both end on the same frame.
@@ -226,6 +232,7 @@ def start_recording():
 
     with recording_lock:
         if camera_status.is_recording:
+            flash(f"Your recording was not started, because {camera_status.recording_filename} is already being recorded.")
             return redirect(url_for('index'))
 
         # generate filename based on timestamp
