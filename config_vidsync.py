@@ -26,6 +26,10 @@ FILES_VISIBLE = 8
 # hashed password for the web page, written by set_password.py. Keep it outside the repo.
 AUTH_FILE = os.path.expanduser("~/.config/vidsyncapp/auth.json")
 
+# HTTPS certificate and key, created on first use. To use another certificate, replace both files.
+CERT_FILE = os.path.expanduser("~/.config/vidsyncapp/cert.pem")
+KEY_FILE = os.path.expanduser("~/.config/vidsyncapp/key.pem")
+
 # overlay text
 OV_TEXT_COLOR = (0, 255, 0)
 OV_TEXT_ORIGIN = (0, 30)

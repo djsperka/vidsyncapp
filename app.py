@@ -37,6 +37,9 @@ from zip_stream import zip_stream
 # password protection
 from auth import init_auth
 
+# encrypted connections
+from https_server import ensure_certificate, run_https
+
 # camera status class
 # Source - https://stackoverflow.com/a/47955313
 # Posted by Martijn Pieters, modified by community. See post 'Timeline' for change history
@@ -69,9 +72,10 @@ class CameraStatus:
 
 
 
-# Exits here if no password has been set, before using the hardware
+# These exit if there is no password or usable certificate, before using the hardware
 app = Flask(__name__)
 init_auth(app, config.AUTH_FILE)
+tls_context = ensure_certificate(config.CERT_FILE, config.KEY_FILE)
 
 gpio = RPiVidSyncGPIO(chip_id=config.CHIP_ID, led_line_id=config.LED_LINE_ID, input_line_id=config.INPUT_LINE_ID)
 
@@ -408,5 +412,5 @@ def download(filename):
 
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', threaded=True)
+    run_https(app, '0.0.0.0', 5000, tls_context)
 

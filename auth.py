@@ -55,6 +55,7 @@ def init_auth(app, path: str) -> None:
     app.secret_key = secret_key
     app.config.update(
         SESSION_COOKIE_NAME="vidsync_session",
+        SESSION_COOKIE_SECURE=True,         # only sent over https
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Strict",   # other websites can't use the session
     )
