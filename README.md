@@ -100,11 +100,75 @@ The sync input is read once per frame, so a pulse shorter than about 33 ms can b
 
 ## Running the app on the Pi
 
+This part is for whoever runs the Pi. You can do all of it from another computer over SSH, using a terminal (on Windows, PowerShell works).
+
+The steps use tmux, which keeps the app running on the Pi after you disconnect. Without it, the app stops when the SSH connection closes, even during a recording.
+
+### First-time setup
+
+Connect with `ssh cclab@cclab-camera.local`, then:
+
 ```bash
+sudo apt update
+sudo apt install tmux
+cd ~/work/vidsyncapp
+source env/bin/activate
 pip install -r requirements.txt
-python set_password.py      # first time, or to change the password
-python app.py
+python set_password.py      # the password for the web page
 ```
+
+Run `set_password.py` again whenever you want to change the web page password, then restart the app.
+
+### Start the app
+
+1. Connect to the Pi. This asks for the Pi's `cclab` password, which is separate from the web page password.
+
+   ```bash
+   ssh cclab@cclab-camera.local
+   ```
+
+2. Open the tmux session named `vidsync`, or rejoin it if it's already there:
+
+   ```bash
+   tmux new -A -s vidsync
+   ```
+
+   **If you see the app's output instead of a command prompt, the app is already running.** Skip to step 4.
+
+3. Start the app:
+
+   ```bash
+   cd ~/work/vidsyncapp
+   source env/bin/activate
+   python app.py
+   ```
+
+   Wait for the line `Running on https://cclab-camera.local:5000`.
+
+4. Leave the app running: press **Ctrl+B**, let go, then press **D**. You're back at the normal prompt, and `exit` closes the SSH connection.
+
+Don't press Ctrl+C or close the tmux window to leave, because that stops the app. If the SSH connection drops by itself, the app keeps running.
+
+The app doesn't start by itself, so repeat these steps after the Pi restarts.
+
+### Check on, stop or restart the app
+
+Connect and rejoin the session with the same commands as in steps 1 and 2. The app's output is on the screen.
+
+- **To leave it running:** press **Ctrl+B**, then **D**.
+- **To stop it:** first stop any recording on the web page, then press **Ctrl+C**.
+- **To restart it:** stop it, then run `python app.py` again.
+
+### If it doesn't work
+
+| Problem | What to do |
+|---|---|
+| `ssh` can't find `cclab-camera.local` | Make sure you're on the same local network as the Pi, or use its IP address, such as `ssh cclab@128.120.140.76`. The address can change. Running `hostname -I` on the Pi shows the current one. |
+| `No password has been set` | Run `python set_password.py`, then start the app again. |
+| `Device or resource busy` | The app is probably already running, perhaps in another window. `pgrep -af app.py` lists it. |
+| `No module named ...` | Run `source env/bin/activate` first. The prompt should start with `(env)`. |
+
+### Certificate fingerprint
 
 `app.py` prints the certificate's fingerprint when it starts. To see it at any other time:
 
